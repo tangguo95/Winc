@@ -67,15 +67,24 @@ impl App {
         }
     }
 
-    /// 设置窗口标题（程序坞和「窗口」菜单中显示的名字）。
+    /// 设置窗口标题（原生项目标签、程序坞和「窗口」菜单中显示的名字）。
     ///
     /// `AppKit` 修改标题时会重排标题栏并把那三个控制按钮恢复到默认位置，因此随后重新摆放
     /// 一次。
     pub(in crate::app) fn set_window_title(&self, title: &str) {
         if let Some(window) = &self.window.handle {
             window.set_title(title);
+            #[cfg(target_os = "macos")]
+            crate::macos::set_project_tabbing(window, self.allows_project_tabbing());
         }
         self.place_traffic_lights();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn allows_project_tabbing(&self) -> bool {
+        self.editor.workspace.is_some()
+            && self.one_off.waiting.is_none()
+            && !self.frame.bench.silent()
     }
 
     /// 隐藏窗口（macOS 上关闭窗口时）：应用留在程序坞中，点击图标时由 [`App::show_window`]
@@ -361,11 +370,23 @@ impl App {
     pub(super) fn place_traffic_lights(&self) {
         #[cfg(target_os = "macos")]
         if let (Some(window), Some(lights)) = (&self.window.handle, &self.link.traffic_lights)
-            && let Some(end) = lights.place()
-            && crate::layout::set_traffic_lights_end(end as f32)
+            && lights.place()
         {
             // 每次重绘都会重新计算布局。
             window.request_redraw();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_native_tab_chrome(&mut self) {
+        if self
+            .link
+            .traffic_lights
+            .as_ref()
+            .is_some_and(crate::macos::TrafficLights::sync_tab_chrome)
+            && let Some(renderer) = &mut self.frame.renderer
+        {
+            renderer.resize();
         }
     }
 
@@ -433,6 +454,14 @@ impl App {
             0
         };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        #[cfg(target_os = "macos")]
+        let traffic_lights_end = self
+            .link
+            .traffic_lights
+            .as_ref()
+            .map_or(TRAFFIC_LIGHTS_END, crate::macos::TrafficLights::end);
+        #[cfg(not(target_os = "macos"))]
+        let traffic_lights_end = 0.0;
         self.layout = Layout::compute(
             w,
             h,
@@ -443,6 +472,7 @@ impl App {
             self.gutter_width(),
             status_height,
             self.left_controls_end(),
+            traffic_lights_end,
         );
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
@@ -905,6 +935,8 @@ impl App {
         if self.unseen() {
             return;
         }
+        #[cfg(target_os = "macos")]
+        self.sync_native_tab_chrome();
         // 切换标签的路径很多，个别没经过 `activate_tab` 的也在绘制之前开始读（见
         // `Document::pending`）。
         self.load_active_in_background();

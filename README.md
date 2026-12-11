@@ -25,6 +25,14 @@
   <a href="https://winc.si/downloads"><img alt="Download Winc" src="./.github/assets/download-en.svg" /></a>
 </p>
 
+## 上游来源与本分支改动
+
+Winc 由 [Chenyme](https://github.com/chenyme) 和 [DEEIX AI](https://github.com/DEEIX-AI) 开发。原作者的项目仓库是 [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc)，上方下载链接指向上游发布版。
+
+本分支基于上游 `v0.2.991`，于 2026 年 12 月 11 日加入 macOS 原生项目标签页。将第二个目录在新窗口打开后，可按 macOS 的标签页偏好自动合并，也可通过「窗口 → 合并所有窗口」手动合并，再点击顶部的项目名切换。
+
+在 macOS 上运行 `cargo xtask app` 可从本分支构建应用包，产物位于 `target/release/bundle/winc.app`。项目沿用上游的 [GPL-3.0-or-later 许可证](LICENSE) 和[版权声明](NOTICE)。
+
 ## Overview
 
 winc is a desktop editor built with Rust and [CPUI](https://github.com/DEEIX-AI/cpui), our own UI toolkit. It starts in about a tenth of a second, stays light with large files open, and responds to every keystroke and scroll at once.

@@ -56,6 +56,10 @@ pub(crate) struct Done {
 pub(crate) fn placement() -> Option<Placement> {
     #[cfg(target_os = "macos")]
     {
+        // 本地测试包与正式版并存，避免替换或移除已安装的命令。
+        if winc_config::files::APP_DATA_NAME != "winc" {
+            return None;
+        }
         let exe = winc_config::files::canonicalize(&std::env::current_exe().ok()?).ok()?;
         macos_placement(&exe)
     }

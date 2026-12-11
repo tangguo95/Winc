@@ -933,14 +933,9 @@ pub const TRAFFIC_LIGHT_LEFT: f32 = ISLAND_MARGIN + 14.0;
 /// 红绿灯右端（最后一个按钮的右边缘）距窗口左边缘的距离（逻辑像素）的默认值：macOS 26 的
 /// 按钮边长 14、间距 23，即 `TRAFFIC_LIGHT_LEFT + 23 × 2 + 14`。
 ///
-/// 窗口创建后按系统实际摆放的
-/// 位置更新（[`crate::layout::set_traffic_lights_end`]），macOS 15 及更早的间距是 20。非 macOS
-/// 没有红绿灯，为 0。
-pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(target_os = "macos") {
-    TRAFFIC_LIGHT_LEFT + 23.0 * 2.0 + 14.0
-} else {
-    0.0
-};
+/// 窗口创建后读取系统按钮的实际位置，macOS 15 及更早的间距是 20。
+#[cfg(target_os = "macos")]
+pub const TRAFFIC_LIGHTS_END: f32 = TRAFFIC_LIGHT_LEFT + 23.0 * 2.0 + 14.0;
 /// 窗口左端的窗口按钮与右侧第一个图标之间的距离（逻辑像素，按两者可见的边缘计算）。
 ///
 /// 与顶栏上并排的两个图标之间的距离相同：14 宽的图标在 `BUTTON` 宽的按钮里两侧各留 7，

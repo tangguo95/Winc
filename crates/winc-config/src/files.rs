@@ -84,7 +84,7 @@ pub fn cache_dir() -> Option<PathBuf> {
     }
     let home = || std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        home().map(|home| home.join("Library").join("Caches").join("winc"))
+        home().map(|home| home.join("Library").join("Caches").join(APP_DATA_NAME))
     } else if cfg!(target_os = "windows") {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
@@ -113,7 +113,7 @@ pub(crate) fn user_config_dir() -> Option<PathBuf> {
         home().map(|home| {
             home.join("Library")
                 .join("Application Support")
-                .join("winc")
+                .join(APP_DATA_NAME)
         })
     } else if cfg!(target_os = "windows") {
         std::env::var_os("APPDATA")
@@ -126,6 +126,14 @@ pub(crate) fn user_config_dir() -> Option<PathBuf> {
             .map(|dir| dir.join("winc"))
     }
 }
+
+/// 数据目录和本机单实例通道使用的名称。macOS 本地测试包单独保存数据和接收打开请求。
+pub const APP_DATA_NAME: &str =
+    if cfg!(target_os = "macos") && option_env!("WINC_LOCAL_MACOS_PREVIEW").is_some() {
+        "winc-native-tabs"
+    } else {
+        "winc"
+    };
 
 /// 返回用户目录中各程序存放配置的目录，即 winc 的配置目录的上一级（如 macOS 上的
 /// `~/Library/Application Support`）；无法确定用户目录时返回 `None`。

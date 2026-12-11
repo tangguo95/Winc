@@ -34,8 +34,8 @@ static DOCK_MENU: OnceLock<DockMenu> = OnceLock::new();
 /// 程序坞菜单里「新建窗口」的动作名，添加在 `winit` 的应用委托上。
 const NEW_WINDOW_ACTION: &CStr = c"wincNewWindow:";
 
-/// 在菜单栏上加「窗口」菜单（进入全屏幕 ⌃⌘F、最小化 ⌘M、缩放、全部前置，下面是 `AppKit` 列出
-/// 的各窗口和窗口平铺项），并在程序坞菜单里加「新建窗口」，选中时调用 `new_window`。
+/// 在菜单栏上加「窗口」菜单，注册全屏、最小化、缩放、合并和全部前置等 AppKit 动作。
+/// 程序坞的「新建窗口」项调用 `new_window`。
 ///
 /// 必须在事件循环开始之后（`winit` 已建好菜单和应用委托）调用；只有第一次调用生效。
 pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
@@ -93,8 +93,7 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
             let menu: *mut AnyObject = msg_send![menu, initWithTitle: string(title)];
             menu.as_ref()
         };
-        // 动作发给第一响应者（`target` 为空）：最小化、缩放、全部前置都是 `NSWindow`、
-        // `NSApplication` 自己的动作。
+        // 动作由第一响应者处理（`target` 为空），由 AppKit 根据当前窗口决定是否可用。
         let add_item = |menu: &AnyObject, title: &str, action: Sel, key: &str| {
             let item: *mut AnyObject = msg_send![
                 menu,
@@ -139,6 +138,12 @@ pub fn add_window_menus(open: impl Fn() + Send + Sync + 'static) {
             );
             let separator: *mut AnyObject = msg_send![class!(NSMenuItem), separatorItem];
             let () = msg_send![menu, addItem: separator];
+            add_item(
+                menu,
+                winc_i18n::t!("menu-window-merge-all-windows"),
+                sel!(mergeAllWindows:),
+                "",
+            );
             add_item(
                 menu,
                 winc_i18n::t!("menu-window-bring-all-to-front"),

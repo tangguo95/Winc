@@ -181,8 +181,7 @@ pub enum UserEvent {
     /// 菜单栏的「安装 winc 命令…」被触发。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     InstallShellCommand,
-    /// macOS 上全屏过渡中红绿灯的位置发生变化（见 `crate::macos::TrafficLights`），
-    /// 需要重新计算布局并重绘。
+    /// macOS 上全屏过渡或原生标签栏变化时，重新计算窗口的布局并重绘。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     TrafficLightsMoved,
     /// 窗口外观变化后重新摆放红绿灯。

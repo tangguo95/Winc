@@ -159,7 +159,7 @@ pub(crate) fn own_address() -> Option<&'static Path> {
     OWN.get().map(PathBuf::as_path)
 }
 
-/// 返回当前用户私有目录中名为 `winc-{name}.{extension}` 的文件路径。
+/// 返回当前用户私有目录中带应用名称前缀的文件路径。
 ///
 /// 套接字（`extension` 为 `sock`）的路径长度超出系统的限制时返回 `None`。
 pub(crate) fn private_file(name: &str, extension: &str) -> Option<PathBuf> {
@@ -182,7 +182,11 @@ pub(crate) fn private_file(name: &str, extension: &str) -> Option<PathBuf> {
         Some(dir)
     })?;
     // 测试使用另一套名字，避免把目标交给本机正在运行的 winc 并使其切换到前台。
-    let prefix = if cfg!(test) { "winc-test" } else { "winc" };
+    let prefix = if cfg!(test) {
+        "winc-test"
+    } else {
+        winc_config::files::APP_DATA_NAME
+    };
     let path = dir.join(format!("{prefix}-{name}.{extension}"));
     // 只有套接字的路径受这个限制；锁文件等其他文件不受限，Windows 上的数据目录常常更长。
     let fits = extension != "sock" || path.as_os_str().len() <= LIMIT;

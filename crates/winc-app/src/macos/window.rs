@@ -6,11 +6,100 @@
 
 use super::files::{ns_string, rust_string};
 use super::*;
-use objc2::Encode;
-use objc2::runtime::Bool;
+use objc2::runtime::{Bool, NSObject};
+use objc2::{DefinedClass, Encode, MainThreadMarker, MainThreadOnly, define_class};
 
 /// `NSWindowButton` 的前三个值：关闭、最小化、缩放。
 pub(super) const BUTTONS: [usize; 3] = [0, 1, 2];
+
+const TABBING_AUTOMATIC: isize = 0;
+const TABBING_DISALLOWED: isize = 2;
+const TABBING_ALWAYS: isize = 1;
+const TABBING_IN_FULL_SCREEN: isize = 2;
+
+/// 让 AppKit 按系统偏好合并项目窗口。空窗口和临时窗口在显示前被排除。
+pub fn init_project_tabbing(window: &Window, project: bool) {
+    let Some(window) = ns_window(window) else {
+        return;
+    };
+    let Some(identifier) = ns_string("Winc.Project") else {
+        return;
+    };
+    // SAFETY: 主线程上的 NSWindow，参数为有效的 NSString 和 NSWindowTabbingMode。
+    unsafe {
+        let () = msg_send![window, setTabbingIdentifier: &*identifier];
+        let mode = if project {
+            TABBING_AUTOMATIC
+        } else {
+            TABBING_DISALLOWED
+        };
+        let () = msg_send![window, setTabbingMode: mode];
+    }
+}
+
+/// 在已有窗口打开或关闭目录后更新成组资格。
+pub fn set_project_tabbing(window: &Window, project: bool) {
+    let Some(window) = ns_window(window) else {
+        return;
+    };
+    // SAFETY: 主线程上的 NSWindow 和 AppKit 对象。集合在本次调用中保持存活，窗口只在验证成组
+    // 资格后加入。这里用到的窗口和标签组方法均为 AppKit 公开 API。
+    unsafe {
+        let previous: isize = msg_send![window, tabbingMode];
+        let mode = if project {
+            TABBING_AUTOMATIC
+        } else {
+            TABBING_DISALLOWED
+        };
+        if previous == mode {
+            return;
+        }
+        let () = msg_send![window, setTabbingMode: mode];
+        if !project {
+            let tabs: *mut AnyObject = msg_send![window, tabbedWindows];
+            let count: usize = msg_send![tabs, count];
+            if count > 1 {
+                let group: *mut AnyObject = msg_send![window, tabGroup];
+                let () = msg_send![group, removeWindow: window];
+            }
+            return;
+        }
+        let visible: bool = msg_send![window, isVisible];
+        let preference: isize = msg_send![class!(NSWindow), userTabbingPreference];
+        if !visible || !matches!(preference, TABBING_ALWAYS | TABBING_IN_FULL_SCREEN) {
+            return;
+        }
+
+        // 自动成组通常发生在窗口首次显示时。已经显示的开始页打开目录时，按同样的系统偏好
+        // 加入最靠前的项目窗口。
+        let identifier: *mut AnyObject = msg_send![window, tabbingIdentifier];
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let ordered: *mut AnyObject = msg_send![app, orderedWindows];
+        let count: usize = msg_send![ordered, count];
+        for index in 0..count {
+            let other: *mut AnyObject = msg_send![ordered, objectAtIndex: index];
+            if std::ptr::eq(other, window) {
+                continue;
+            }
+            let other_visible: bool = msg_send![other, isVisible];
+            let other_mode: isize = msg_send![other, tabbingMode];
+            let other_id: *mut AnyObject = msg_send![other, tabbingIdentifier];
+            let same_id: bool = msg_send![identifier, isEqualToString: other_id];
+            let style: usize = msg_send![other, styleMask];
+            if other_visible
+                && other_mode == TABBING_AUTOMATIC
+                && same_id
+                && (preference == TABBING_ALWAYS || style & STYLE_FULL_SCREEN != 0)
+            {
+                // NSWindowAbove：紧接在当前组内的来源窗口之后。
+                let () = msg_send![other, addTabbedWindow: window, ordered: 1isize];
+                let sender: *mut AnyObject = std::ptr::null_mut();
+                let () = msg_send![window, makeKeyAndOrderFront: sender];
+                break;
+            }
+        }
+    }
+}
 
 /// 返回鼠标此刻在窗口内容区中的位置（`AppKit` 的点，原点在左上角）；取不到时返回 `None`。
 ///
@@ -24,8 +113,14 @@ pub fn mouse_location(window: &Window) -> Option<(f32, f32)> {
     unsafe {
         let point: CGPoint = msg_send![ns_window, mouseLocationOutsideOfEventStream];
         let content: *mut AnyObject = msg_send![ns_window, contentView];
-        let bounds: CGRect = msg_send![content.as_ref()?, bounds];
-        // 窗口坐标的原点在左下角；内容视图铺满整个窗口（标题栏透明），高度相同。
+        let content = content.as_ref()?;
+        let window_coords: *mut AnyObject = std::ptr::null_mut();
+        let point: CGPoint = msg_send![content, convertPoint: point, fromView: window_coords];
+        let bounds: CGRect = msg_send![content, bounds];
+        // 视图坐标可能已翻转（winit 的内容视图以左上角为原点）。
+        if msg_send![content, isFlipped] {
+            return Some((point.x as f32, point.y as f32));
+        }
         Some((point.x as f32, (bounds.size.height - point.y) as f32))
     }
 }
@@ -117,6 +212,7 @@ pub fn show_without_focus(window: &Window) {
 
 /// `NSWindowStyleMaskFullScreen`：窗口处于全屏（或正在进入全屏）时 `styleMask` 含这一位。
 const STYLE_FULL_SCREEN: usize = 1 << 14;
+const STYLE_FULL_SIZE_CONTENT: usize = 1 << 15;
 
 /// 窗口的红绿灯：窗口模式下放进顶栏并垂直居中，全屏时交还给 `AppKit`。
 ///
@@ -127,6 +223,8 @@ const STYLE_FULL_SCREEN: usize = 1 << 14;
 pub struct TrafficLights {
     shared: std::rc::Rc<Lights>,
     tokens: Vec<Retained<AnyObject>>,
+    layout_observer: Retained<WincWindowLayoutObserver>,
+    layout_key: Retained<AnyObject>,
 }
 
 /// [`TrafficLights`] 与通知回调共用的状态。
@@ -139,6 +237,7 @@ struct Lights {
     left: f64,
     /// 界面缩放倍数：逻辑像素乘以该值得到 `AppKit` 的点，按钮本身的大小不随之变化。
     zoom: std::cell::Cell<f64>,
+    end: std::cell::Cell<f32>,
     /// 第一次摆放之前 `AppKit` 给出的位置：标题栏容器的矩形和三个按钮的原点；全屏时恢复。
     native: std::cell::Cell<Option<(CGRect, [CGPoint; 3])>>,
     /// 窗口是否处于全屏或正在进入全屏；在全屏过渡开始时更新，早于 winit 报告的状态。
@@ -148,6 +247,31 @@ struct Lights {
     /// 按钮位置改变后调用，由应用重新计算布局并重画。
     moved: Box<dyn Fn()>,
 }
+
+define_class!(
+    // SAFETY: NSObject 允许子类化。观察者只在 AppKit 主线程访问，不实现 Drop。
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = std::rc::Rc<Lights>]
+    struct WincWindowLayoutObserver;
+
+    impl WincWindowLayoutObserver {
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn layout_changed(
+            &self,
+            _key: *mut AnyObject,
+            _object: *mut AnyObject,
+            _change: *mut AnyObject,
+            _context: *mut std::ffi::c_void,
+        ) {
+            let lights = self.ivars();
+            // 等 AppKit 完成合并或拆分，再从事件循环调整窗口样式。
+            if lights.tab_chrome_changed() {
+                (lights.moved)();
+            }
+        }
+    }
+);
 
 impl TrafficLights {
     /// 管理 `window` 的红绿灯：按钮放进高 `bar_height` 的顶栏并垂直居中，第一个按钮距窗口左
@@ -160,6 +284,8 @@ impl TrafficLights {
         moved: impl Fn() + 'static,
     ) -> Option<TrafficLights> {
         let ns_window = ns_window(window)?;
+        let mtm = MainThreadMarker::new()?;
+        let layout_key = ns_string("contentLayoutRect")?;
         // SAFETY: `ns_window` 是主线程上仍然存活的 NSWindow；`retain` 增加一次引用计数，由
         // `Retained` 在释放时归还。`styleMask` 是 NSWindow 的公开属性。
         let (window, style) = unsafe {
@@ -172,6 +298,7 @@ impl TrafficLights {
             bar_height,
             left,
             zoom: std::cell::Cell::new(1.0),
+            end: std::cell::Cell::new(crate::theme::TRAFFIC_LIGHTS_END),
             native: std::cell::Cell::new(None),
             fullscreen: std::cell::Cell::new(style & STYLE_FULL_SCREEN != 0),
             exiting: std::cell::Cell::new(false),
@@ -202,13 +329,69 @@ impl TrafficLights {
             };
             tokens.extend(token);
         }
-        Some(TrafficLights { shared, tokens })
+        let observer = WincWindowLayoutObserver::alloc(mtm).set_ivars(shared.clone());
+        // SAFETY: 初始化 NSObject 子类；观察窗口公开且支持 KVO 的属性。观察者和 NSWindow
+        // 均由 TrafficLights 持有，并在释放前注销。
+        let layout_observer: Retained<WincWindowLayoutObserver> = unsafe {
+            let observer: Retained<WincWindowLayoutObserver> = msg_send![super(observer), init];
+            let () = msg_send![
+                &*shared.window,
+                addObserver: &*observer,
+                forKeyPath: &*layout_key,
+                options: 0usize,
+                context: std::ptr::null_mut::<std::ffi::c_void>()
+            ];
+            observer
+        };
+        Some(TrafficLights {
+            shared,
+            tokens,
+            layout_observer,
+            layout_key,
+        })
     }
 
-    /// 按当前状态摆放红绿灯，返回最后一个按钮右边缘距窗口左边缘的距离（逻辑像素），布局据此在
-    /// 红绿灯右侧留出空间；见 [`Lights::place`]。
-    pub fn place(&self) -> Option<f64> {
-        self.shared.place()
+    /// 摆放红绿灯并记录其右端，返回位置是否有变化。
+    pub fn place(&self) -> bool {
+        self.shared
+            .place()
+            .is_some_and(|end| self.shared.end.replace(end as f32) != end as f32)
+    }
+
+    pub fn end(&self) -> f32 {
+        self.shared.end.get()
+    }
+
+    /// 显示原生标签栏时由 AppKit 排布标题栏，内容视图从标签栏下沿开始。
+    pub fn sync_tab_chrome(&self) -> bool {
+        let lights = &self.shared;
+        if !self.windowed() || !lights.tab_chrome_changed() {
+            return false;
+        }
+        // SAFETY: 只切换主线程上 NSWindow 的 FullSizeContentView 位，保留其他窗口样式。
+        unsafe {
+            let window = &*lights.window;
+            let style: usize = msg_send![window, styleMask];
+            let frame: CGRect = msg_send![window, frame];
+            let style = if lights.tab_bar_visible() {
+                // 切换到该项目时再调整它。后台标签的 frame 可能还保留着合并之前的大小。
+                let group: *mut AnyObject = msg_send![window, tabGroup];
+                let selected: *mut AnyObject = msg_send![group, selectedWindow];
+                if !std::ptr::eq(selected, window) {
+                    return false;
+                }
+                lights.restore();
+                lights.native.set(None);
+                style & !STYLE_FULL_SIZE_CONTENT
+            } else {
+                style | STYLE_FULL_SIZE_CONTENT
+            };
+            let () = msg_send![window, setStyleMask: style];
+            // AppKit 修改样式时默认保持内容区高度，显式恢复外框可避免切换标签时窗口变高。
+            let () = msg_send![window, setFrame: frame, display: false];
+        }
+        self.place();
+        true
     }
 
     /// 窗口是否处于窗口模式：不在全屏中，也不在进入或退出全屏的过渡中。
@@ -228,6 +411,11 @@ impl Drop for TrafficLights {
         // `addObserverForName:object:queue:usingBlock:` 返回并由本结构持有的监听对象，注销已失效
         // 的监听同样安全。本结构随窗口在主线程上释放。
         unsafe {
+            let () = msg_send![
+                &*self.shared.window,
+                removeObserver: &*self.layout_observer,
+                forKeyPath: &*self.layout_key
+            ];
             let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
             for token in &self.tokens {
                 let () = msg_send![center, removeObserver: &**token];
@@ -248,6 +436,21 @@ enum Step {
 }
 
 impl Lights {
+    fn tab_bar_visible(&self) -> bool {
+        // SAFETY: NSWindow 由本结构持有，只在主线程访问。tabbedWindows 在标签栏隐藏时返回 nil。
+        // 首次显示前读取 tabGroup 会提前创建单窗口组，阻止 AppKit 自动合并。
+        unsafe {
+            let tabs: *mut AnyObject = msg_send![&*self.window, tabbedWindows];
+            !tabs.is_null()
+        }
+    }
+
+    fn tab_chrome_changed(&self) -> bool {
+        // SAFETY: NSWindow 由本结构持有，styleMask 是主线程上的公开属性。
+        let style: usize = unsafe { msg_send![&*self.window, styleMask] };
+        (style & STYLE_FULL_SIZE_CONTENT != 0) == self.tab_bar_visible()
+    }
+
     /// 处理全屏过渡中的一个时刻（见 [`TrafficLights`]），之后通知应用重新布局。
     fn transition(&self, step: Step) {
         let end = match step {
@@ -273,7 +476,7 @@ impl Lights {
             }
         };
         if let Some(end) = end {
-            crate::layout::set_traffic_lights_end(end as f32);
+            self.end.set(end as f32);
         }
         (self.moved)();
     }
@@ -284,7 +487,7 @@ impl Lights {
     /// 全屏时不移动按钮，返回 0：系统不在窗口内绘制红绿灯，布局按无红绿灯处理，顶栏左侧不保留
     /// 其位置。取不到按钮时返回 `None`，调用方保留现有布局。
     fn place(&self) -> Option<f64> {
-        if self.fullscreen.get() {
+        if self.fullscreen.get() || self.tab_bar_visible() {
             return Some(0.0);
         }
         let ns_window = &*self.window;

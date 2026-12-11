@@ -20,6 +20,7 @@ menu-window = 窗口
 menu-window-enter-full-screen = 进入全屏幕
 menu-window-minimize = 最小化
 menu-window-zoom = 缩放
+menu-window-merge-all-windows = 合并所有窗口
 menu-window-bring-all-to-front = 前置全部窗口
 
 ## 状态栏菜单

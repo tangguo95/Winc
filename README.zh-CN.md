@@ -25,6 +25,14 @@
   <a href="https://winc.si/zh-cn/downloads"><img alt="下载 Winc" src="./.github/assets/download-zh.svg" /></a>
 </p>
 
+## 上游来源与本分支改动
+
+Winc 由 [Chenyme](https://github.com/chenyme) 和 [DEEIX AI](https://github.com/DEEIX-AI) 开发。原作者的项目仓库是 [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc)，上方下载链接指向上游发布版。
+
+本分支基于上游 `v0.2.991`，于 2026 年 12 月 11 日加入 macOS 原生项目标签页。将第二个目录在新窗口打开后，可按 macOS 的标签页偏好自动合并，也可通过「窗口 → 合并所有窗口」手动合并，再点击顶部的项目名切换。
+
+在 macOS 上运行 `cargo xtask app` 可从本分支构建应用包，产物位于 `target/release/bundle/winc.app`。项目沿用上游的 [GPL-3.0-or-later 许可证](LICENSE) 和[版权声明](NOTICE)。
+
 ## 概述
 
 winc 是以 Rust 和自研界面库 [CPUI](https://github.com/DEEIX-AI/cpui) 构建的桌面编辑器：约 0.1 秒启动，打开大文件也保持轻量，每一次输入和滚动都即时响应。

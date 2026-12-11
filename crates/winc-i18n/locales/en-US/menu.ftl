@@ -20,6 +20,7 @@ menu-window = Window
 menu-window-enter-full-screen = Enter Full Screen
 menu-window-minimize = Minimize
 menu-window-zoom = Zoom
+menu-window-merge-all-windows = Merge All Windows
 menu-window-bring-all-to-front = Bring All to Front
 
 ## Status bar menus
